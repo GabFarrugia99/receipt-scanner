@@ -1,0 +1,225 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Receipt Scanner - AI Expense Tracker</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+      min-height: 100vh;
+      color: #333;
+    }
+    .container {
+      max-width: 500px;
+      margin: 0 auto;
+      padding: 20px;
+    }
+    header {
+      text-align: center;
+      color: white;
+      padding: 40px 0;
+    }
+    header h1 { font-size: 2rem; margin-bottom: 10px; }
+    header p { opacity: 0.9; }
+    .card {
+      background: white;
+      border-radius: 20px;
+      padding: 30px;
+      margin-bottom: 20px;
+      box-shadow: 0 20px 40px rgba(0,0,0,0.1);
+    }
+    .upload-area {
+      border: 3px dashed #667eea;
+      border-radius: 15px;
+      padding: 40px;
+      text-align: center;
+      cursor: pointer;
+      transition: all 0.3s;
+    }
+    .upload-area:hover {
+      background: #f8f9ff;
+      border-color: #764ba2;
+    }
+    .upload-area input { display: none; }
+    .btn {
+      background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+      color: white;
+      border: none;
+      padding: 15px 30px;
+      border-radius: 10px;
+      font-size: 1rem;
+      cursor: pointer;
+      width: 100%;
+      margin-top: 15px;
+    }
+    .btn:disabled { opacity: 0.5; cursor: not-allowed; }
+    .receipt {
+      background: #f8f9fa;
+      border-radius: 10px;
+      padding: 20px;
+      margin-top: 20px;
+    }
+    .receipt h3 { margin-bottom: 15px; color: #667eea; }
+    .receipt-row {
+      display: flex;
+      justify-content: space-between;
+      padding: 10px 0;
+      border-bottom: 1px solid #e9ecef;
+    }
+    .receipt-row:last-child { border-bottom: none; }
+    .total { font-weight: bold; font-size: 1.2rem; color: #764ba2; }
+    .stats {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 15px;
+      margin-top: 20px;
+    }
+    .stat {
+      text-align: center;
+      padding: 15px;
+      background: #f8f9fa;
+      border-radius: 10px;
+    }
+    .stat-value {
+      font-size: 1.5rem;
+      font-weight: bold;
+      color: #667eea;
+    }
+    .stat-label { font-size: 0.8rem; color: #666; }
+    .hidden { display: none; }
+    .loading {
+      text-align: center;
+      padding: 40px;
+      color: #667eea;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <h1>🧾 Receipt Scanner</h1>
+      <p>AI-powered expense tracking</p>
+    </header>
+    
+    <div class="card">
+      <div class="upload-area" onclick="document.getElementById('file').click()">
+        <input type="file" id="file" accept="image/*" onchange="handleFile(event)">
+        <p>📷 Tap to capture or upload receipt</p>
+        <p style="font-size: 0.9rem; color: #666; margin-top: 10px;">Supports JPG, PNG, PDF</p>
+      </div>
+      <button class="btn" id="scanBtn" onclick="scanReceipt()" disabled>Scan Receipt</button>
+      <div class="loading hidden" id="loading">🔍 Scanning with AI...</div>
+    </div>
+    
+    <div class="card hidden" id="result">
+      <div class="receipt">
+        <h3>📄 Receipt Details</h3>
+        <div class="receipt-row"><span>Merchant</span><span id="merchant">-</span></div>
+        <div class="receipt-row"><span>Date</span><span id="date">-</span></div>
+        <div class="receipt-row"><span>Items</span><span id="items">-</span></div>
+        <div class="receipt-row"><span>Tax</span><span id="tax">-</span></div>
+        <div class="receipt-row total"><span>Total</span><span id="total">-</span></div>
+      </div>
+      <button class="btn" onclick="saveReceipt()">💾 Save Expense</button>
+    </div>
+    
+    <div class="card">
+      <h3>📊 This Month</h3>
+      <div class="stats">
+        <div class="stat">
+          <div class="stat-value" id="totalReceipts">0</div>
+          <div class="stat-label">Receipts</div>
+        </div>
+        <div class="stat">
+          <div class="stat-value" id="totalAmount">€0</div>
+          <div class="stat-label">Spent</div>
+        </div>
+        <div class="stat">
+          <div class="stat-value" id="avgReceipt">€0</div>
+          <div class="stat-label">Average</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
+  <script>
+    let currentFile = null;
+    let receipts = JSON.parse(localStorage.getItem('receipts') || '[]');
+    
+    updateStats();
+    
+    function handleFile(e) {
+      currentFile = e.target.files[0];
+      document.getElementById('scanBtn').disabled = !currentFile;
+    }
+    
+    async function scanReceipt() {
+      if (!currentFile) return;
+      
+      document.getElementById('loading').classList.remove('hidden');
+      document.getElementById('result').classList.add('hidden');
+      
+      try {
+        const result = await Tesseract.recognize(currentFile, 'eng');
+        const text = result.data.text;
+        
+        // Parse receipt data
+        const merchant = text.split('\n')[0].substring(0, 30) || 'Unknown';
+        const totalMatch = text.match(/(?:total|amount|sum)[^\d]*(\d+[.,]\d{2})/i);
+        const total = totalMatch ? parseFloat(totalMatch[1].replace(',', '.')) : 0;
+        const dateMatch = text.match(/(\d{1,2}[\/\.-]\d{1,2}[\/\.-]\d{2,4})/);
+        const date = dateMatch ? dateMatch[1] : new Date().toLocaleDateString();
+        
+        document.getElementById('merchant').textContent = merchant;
+        document.getElementById('date').textContent = date;
+        document.getElementById('items').textContent = (text.match(/\n/g) || []).length + ' items';
+        document.getElementById('tax').textContent = '€' + (total * 0.18).toFixed(2);
+        document.getElementById('total').textContent = '€' + total.toFixed(2);
+        
+        document.getElementById('result').classList.remove('hidden');
+      } catch (err) {
+        alert('Scan failed: ' + err.message);
+      }
+      
+      document.getElementById('loading').classList.add('hidden');
+    }
+    
+    function saveReceipt() {
+      const receipt = {
+        merchant: document.getElementById('merchant').textContent,
+        date: document.getElementById('date').textContent,
+        total: parseFloat(document.getElementById('total').textContent.replace('€', '')),
+        savedAt: new Date().toISOString()
+      };
+      
+      receipts.push(receipt);
+      localStorage.setItem('receipts', JSON.stringify(receipts));
+      updateStats();
+      
+      alert('Receipt saved!');
+      document.getElementById('result').classList.add('hidden');
+      document.getElementById('file').value = '';
+      currentFile = null;
+      document.getElementById('scanBtn').disabled = true;
+    }
+    
+    function updateStats() {
+      const thisMonth = receipts.filter(r => {
+        const d = new Date(r.savedAt);
+        const now = new Date();
+        return d.getMonth() === now.getMonth() && d.getFullYear() === now.getFullYear();
+      });
+      
+      const total = thisMonth.reduce((sum, r) => sum + r.total, 0);
+      
+      document.getElementById('totalReceipts').textContent = thisMonth.length;
+      document.getElementById('totalAmount').textContent = '€' + total.toFixed(0);
+      document.getElementById('avgReceipt').textContent = '€' + (thisMonth.length ? (total / thisMonth.length).toFixed(0) : 0);
+    }
+  </script>
+</body>
+</html>
